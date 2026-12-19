@@ -1,0 +1,120 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>ML/DL Model Analysis Report</title>
+<style>
+@page { size: A4; margin: 18mm; }
+body { font-family: Arial, Helvetica, sans-serif; color:#17212b; line-height:1.42; font-size:11pt; }
+h1 { color:#155d35; font-size:24pt; margin:0 0 4mm; border-bottom:2px solid #52a66c; padding-bottom:3mm; }
+h2 { color:#155d35; font-size:15pt; margin-top:7mm; border-bottom:1px solid #bcd7c5; padding-bottom:1.5mm; }
+h3 { color:#274b36; font-size:12pt; margin-top:5mm; }
+.subtitle { color:#5a6772; margin:0 0 7mm; }
+.box { background:#f3f8f5; border-left:4px solid #52a66c; padding:3mm 4mm; margin:3mm 0; }
+table { width:100%; border-collapse:collapse; margin:3mm 0 5mm; }
+th { background:#155d35; color:white; }
+th, td { border:1px solid #ccd7d0; padding:2mm; text-align:left; vertical-align:top; }
+code { background:#eef2f0; padding:.2mm .8mm; }
+.small { font-size:9pt; color:#617068; }
+ul, ol { margin-top:1mm; }
+footer { margin-top:8mm; text-align:center; color:#738078; font-size:9pt; border-top:1px solid #ccd7d0; padding-top:3mm; }
+</style></head><body>
+<h1>Machine Learning & Deep Learning Model Analysis</h1>
+<p class="subtitle">Smart Crop Advisory and Disease Detection System<br>Fact-checked against the project source code and generated evaluation reports | 17 December 2026</p>
+
+<div class="box"><strong>Executive summary</strong><br>
+The project uses two separate local models: a Gaussian Naive Bayes pipeline for crop recommendation and a fine-tuned MobileNetV2 convolutional neural network for plant disease classification. Neither crop nor disease inference calls OpenRouter or another external AI API.</div>
+
+<h2>1. Crop Recommendation Model</h2>
+<table>
+<tr><th>Item</th><th>Verified finding</th></tr>
+<tr><td>Exact model</td><td><code>naive_bayes</code>: <code>StandardScaler</code> followed by <code>GaussianNB</code>, implemented as a scikit-learn <code>Pipeline</code>.</td></tr>
+<tr><td>Algorithm</td><td>Gaussian Naive Bayes, a probabilistic supervised classifier that estimates class-dependent feature distributions.</td></tr>
+<tr><td>Training status</td><td>Trained locally from scratch on the crop dataset. It is not pretrained or loaded from an external language/model service.</td></tr>
+<tr><td>Dataset</td><td><code>ml/data/Crop_recommendation.csv</code>, Atharva Ingle / Crop Recommendation Dataset. The training code requires exactly seven features—<code>N</code>, <code>P</code>, <code>K</code>, <code>temperature</code>, <code>humidity</code>, <code>ph</code>, and <code>rainfall</code>—plus the <code>label</code> column.</td></tr>
+<tr><td>Split</td><td>80% training / 20% testing, stratified, <code>random_state=42</code>.</td></tr>
+<tr><td>Model selection</td><td>Five algorithms were compared: random forest, decision tree, KNN, SVM, Gaussian Naive Bayes, and logistic regression. Five-fold stratified cross-validation selected by test accuracy; the Naive Bayes pipeline was saved as the best model.</td></tr>
+<tr><td>Epochs</td><td>Not applicable. This is a classical scikit-learn model, not a neural network, and is trained with <code>.fit()</code> rather than epochs.</td></tr>
+<tr><td>Optimizer/loss</td><td>Not applicable in the source code. Gaussian Naive Bayes uses statistical parameter estimation rather than an explicit optimizer or neural-network loss function.</td></tr>
+<tr><td>Saved artifact</td><td><code>ml/saved_models/crop_recommendation.joblib</code> and <code>ml/saved_models/crop_ranges.json</code>.</td></tr>
+</table>
+
+<h3>Verified crop metrics</h3>
+<table>
+<tr><th>Metric</th><th>Value</th></tr>
+<tr><td>5-fold CV accuracy</td><td>99.488636%</td></tr>
+<tr><td>Held-out test accuracy</td><td>99.545455%</td></tr>
+<tr><td>Weighted precision</td><td>99.586777%</td></tr>
+<tr><td>Weighted recall</td><td>99.545455%</td></tr>
+<tr><td>Weighted F1</td><td>99.544315%</td></tr>
+</table>
+<p class="small">Source: <code>ml/reports/crop_evaluation.json</code> and <code>ml/train_crop_model.py</code>.</p>
+
+<h3>Prediction flow</h3>
+<ol>
+<li>The Flask endpoint accepts N, P, K, temperature, humidity, pH, and rainfall.</li>
+<li>Each value is validated against the expected range.</li>
+<li>The saved pipeline applies scaling and <code>GaussianNB.predict_proba()</code>.</li>
+<li>The endpoint ranks class probabilities and returns the top three crops.</li>
+<li>The highest-confidence crop is stored in MySQL as prediction history.</li>
+</ol>
+
+<h2>2. Plant Disease Model</h2>
+<table>
+<tr><th>Item</th><th>Verified finding</th></tr>
+<tr><td>Exact model</td><td>MobileNetV2 + custom transfer-learning classification head.</td></tr>
+<tr><td>Architecture</td><td>224×224×3 input → augmentation → MobileNetV2 preprocessing → pretrained MobileNetV2 feature extractor (<code>include_top=False</code>) → 2D global average pooling → Dropout (0.3) → Dense softmax output for the detected 38 classes.</td></tr>
+<tr><td>Pretrained status</td><td>Yes. The MobileNetV2 convolutional base loads ImageNet weights. The custom Dense classification head is trained. The training script then partially fine-tunes the base.</td></tr>
+<tr><td>Dataset</td><td>New Plant Diseases Dataset (Augmented) / PlantVillage-family data, placed under <code>ml/data/PlantVillage</code>. The script requires exactly 38 class directories and 38 is also the configured classifier output size.</td></tr>
+<tr><td>Split</td><td>80% training / 20% validation, seeded at <code>42</code>, with image size 224×224 and batch size 32.</td></tr>
+<tr><td>Data augmentation</td><td>Horizontal flip, 12% maximum rotation, 15% zoom, and 15% contrast variation.</td></tr>
+<tr><td>Stage 1</td><td>MobileNetV2 base frozen; Adam learning rate <code>1e-3</code>; maximum 20 epochs.</td></tr>
+<tr><td>Stage 2</td><td>Base unfrozen for fine-tuning, except for all base layers except the final 40; Adam learning rate <code>1e-5</code>; maximum 15 epochs.</td></tr>
+<tr><td>Callbacks</td><td><code>EarlyStopping</code> monitors validation accuracy with patience 5 and restores best weights. <code>ReduceLROnPlateau</code> monitors validation loss, with factor 0.3, patience 2, and minimum learning rate <code>1e-7</code>.</td></tr>
+<tr><td>Loss function</td><td>Sparse categorical crossentropy.</td></tr>
+<tr><td>Saved artifacts</td><td><code>ml/saved_models/plant_disease.keras</code> and <code>ml/saved_models/disease_classes.json</code>.</td></tr>
+</table>
+
+<h3>Verified disease metrics</h3>
+<table>
+<tr><th>Metric</th><th>Value</th></tr>
+<tr><td>Validation accuracy</td><td>98.185283%</td></tr>
+<tr><td>Weighted precision</td><td>98.245597%</td></tr>
+<tr><td>Weighted recall</td><td>98.185283%</td></tr>
+<tr><td>Weighted F1</td><td>98.177708%</td></tr>
+<tr><td>Validation support</td><td>12,068 images</td></tr>
+</table>
+<p class="small">Source: <code>ml/reports/disease_classification_report.json</code>. The project README reports a best validation accuracy of 98.19% and a 12,068-image validation split. The source code does not save a definitive, separate first-stage/second-stage training accuracy value; only combined history curves are generated.</p>
+
+<h3>Prediction flow</h3>
+<ol>
+<li>The uploaded image is saved temporarily and opened to 224×224 pixels.</li>
+<li>The image is converted to a float array and batched for the Keras model.</li>
+<li>MobileNetV2 preprocessing and feature extraction produce 38 softmax probabilities.</li>
+<li>The endpoint orders probabilities, returning the top three classes and confidence values.</li>
+<li>If confidence is below <code>LOW_CONFIDENCE_THRESHOLD</code> (default 0.60), the result is marked uncertain.</li>
+<li>The result is stored in MySQL as disease prediction history.</li>
+</ol>
+
+<h2>3. External AI and API Verification</h2>
+<div class="box"><strong>No OpenRouter usage was found.</strong> Crop and disease prediction are performed entirely by locally saved scikit-learn/TensorFlow artifacts. Google OAuth is used for account authentication, and weather/soil services may call external non-model APIs, but those do not generate crop or disease model predictions.</div>
+
+<h3>Other external integrations</h3>
+<ul>
+<li>Google OAuth for login/callback authentication.</li>
+<li>Open-Meteo configuration exists for weather data.</li>
+<li>Karnataka soil dataset can be downloaded or loaded from a local/configured source.</li>
+</ul>
+<p>These integrations do not form the crop or plant-disease machine-learning inference pipeline.</p>
+
+<h2>4. Source-of-truth files</h2>
+<ul>
+<li><code>ml/train_crop_model.py</code> — crop dataset split, model comparison, training, and saved artifacts</li>
+<li><code>ml/train_disease_model.py</code> — MobileNetV2 architecture, transfer learning, epochs, callbacks, and evaluation</li>
+<li><code>app/routes/api.py</code> — runtime loading and prediction logic</li>
+<li><code>app/__init__.py</code> — startup model loading</li>
+<li><code>ml/reports/crop_evaluation.json</code> — selected crop model and metrics</li>
+<li><code>ml/reports/disease_classification_report.json</code> — disease validation metrics</li>
+<li><code>app/config.py</code> — model path and low-confidence configuration</li>
+<li><code>requirements.txt</code> — scikit-learn, TensorFlow, and supporting packages</li>
+</ul>
+
+<footer>Smart Crop Advisory — Machine Learning Model Analysis Report</footer>
+</body></html>
